@@ -1,0 +1,9 @@
+AAPL:
+  tickers: ["AAPL"]
+  keywords: ["apple", "iphone", "macbook", "ipad", "ios"]
+TSLA:
+  tickers: ["TSLA"]
+  keywords: ["tesla", "elon", "autopilot", "model 3", "model y", "gigafactory"]
+NVDA:
+  tickers: ["NVDA"]
+  keywords: ["nvidia", "gpu", "cuda", "h200", "h100", "geforce"]

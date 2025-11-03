@@ -1,0 +1,6 @@
+pyspark==3.5.1
+vaderSentiment==3.3.2
+python-dotenv==1.0.1
+oracledb==2.4.1
+PyYAML==6.0.2
+
