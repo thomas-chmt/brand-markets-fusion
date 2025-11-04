@@ -1,14 +1,12 @@
-# Official Apache Spark image (tag exists)
-FROM apache/spark:3.5.1
+# spark/Dockerfile
+FROM bitnami/spark:3.5.1
 
-# Install pip + Python libs needed by fusion_job.py
 USER root
-RUN apt-get update && apt-get install -y python3-pip && rm -rf /var/lib/apt/lists/*
-COPY requirements.txt /tmp/requirements.txt
-RUN pip3 install --no-cache-dir -r /tmp/requirements.txt
+# Put the Oracle JDBC driver jar into Spark's classpath.
+# (Place ojdbc8.jar in the same folder as this Dockerfile before building.)
+COPY ojdbc8.jar /opt/bitnami/spark/jars/ojdbc8.jar
 
-# Workdir contains your Spark job
-WORKDIR /app/spark
+# Your app code
+WORKDIR /app
+COPY kafka_to_oracle.py /app/kafka_to_oracle.py
 
-# Run the job with Kafka connector for Spark 3.5.x
-CMD ["/opt/spark/bin/spark-submit","--packages","org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.1","fusion_job.py"]

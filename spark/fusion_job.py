@@ -8,10 +8,11 @@ load_dotenv()
 
 KAFKA_BROKERS  = os.getenv("KAFKA_BROKERS", "kafka:9092")
 ORACLE_HOST    = os.getenv("ORACLE_HOST", "oracle")
-ORACLE_PORT    = int(os.getenv("ORACLE_PORT", "1522"))
-ORACLE_SERVICE = os.getenv("ORACLE_SERVICE", "FREEPDB1")
-ORACLE_USER    = os.getenv("ORACLE_USER", "bmf_user")
-ORACLE_PASSWORD= os.getenv("ORACLE_PASSWORD", "bmf_password")
+ORACLE_PORT    = int(os.getenv("ORACLE_PORT", "1521"))
+ORACLE_SERVICE = os.getenv("ORACLE_SERVICE", "XEPDB1")
+ORACLE_USER    = os.getenv("ORACLE_USER", "APP")
+ORACLE_PASSWORD= os.getenv("ORACLE_PASSWORD", "app_pwd")
+
 
 TOPIC_REDDIT = "social.reddit.raw"
 TOPIC_NEWS   = "news.headlines.raw"

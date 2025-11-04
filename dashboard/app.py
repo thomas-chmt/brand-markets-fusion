@@ -4,7 +4,7 @@ import streamlit as st
 import pandas as pd
 
 BROKERS = os.getenv("KAFKA_BROKERS", "kafka:9092")
-TOPICS  = ["news.headlines.raw", "market.quotes.raw"]
+TOPICS  = ["news.headlines.raw", "market.quotes.raw", "social.reddit.raw"]
 
 st.set_page_config(page_title="Brand-Markets Fusion — Dashboard", layout="wide")
 st.title("Brand-Markets Fusion — Dashboard")

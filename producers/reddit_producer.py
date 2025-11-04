@@ -1,63 +1,57 @@
-import os, time, yaml
-import praw
+import os, time, logging, praw
+from common.kafka_client import make_producer
 from datetime import datetime, timezone
-from common import make_producer, backoff
 
-TOPIC = "social.reddit.raw"
+log = logging.getLogger("reddit")
 
-def norm_ts(ts):
-    if isinstance(ts, (int, float)):
-        return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
-    return datetime.now(timezone.utc).isoformat()
-
-def load_brands():
-    with open("/app/spark/brand_map.yaml", "r") as f:
-        return yaml.safe_load(f)
-
-def classify_brand(text, brands):
-    text_l = (text or "").lower()
-    for brand, cfg in brands.items():
-        for kw in cfg.get("keywords", []):
-            if kw.lower() in text_l:
-                return brand, cfg["tickers"][0]
-    return None, None
+DEFAULT_BRANDS = {
+    "AAPL": ["apple","iphone","mac"],
+    "TSLA": ["tesla","elon"],
+    "NVDA": ["nvidia","gpu","cuda"]
+}
 
 def run():
-    client_id = os.getenv("REDDIT_CLIENT_ID")
-    client_secret = os.getenv("REDDIT_CLIENT_SECRET")
-    user_agent = os.getenv("REDDIT_USER_AGENT", "bmf/0.1")
-    subreddits = ["stocks", "investing", "technology"]
-    query = "AAPL OR TSLA OR NVDA OR Apple OR Tesla OR Nvidia"
+    cid = os.getenv("REDDIT_CLIENT_ID")
+    csec = os.getenv("REDDIT_CLIENT_SECRET")
+    ua = os.getenv("REDDIT_USER_AGENT","brand-markets-fusion/0.1 by yourname")
+    if not (cid and csec):
+        log.warning("Reddit creds missing; reddit producer disabled.")
+        return
 
-    reddit = praw.Reddit(client_id=client_id, client_secret=client_secret, user_agent=user_agent)
-    producer = make_producer()
-    brands = load_brands()
+    subs = [s.strip() for s in os.getenv("REDDIT_SUBS","stocks").split(",") if s.strip()]
+    poll = int(os.getenv("REDDIT_POLL_SECONDS","120"))
 
-    retries = 0
+    r = praw.Reddit(client_id=cid, client_secret=csec, user_agent=ua)
+    p = make_producer()
+    seen = set()
+
+    log.info("Starting reddit loop: subs=%s every %ss", subs, poll)
     while True:
         try:
-            for sub in subreddits:
-                for post in reddit.subreddit(sub).search(query=query, sort="new", limit=10):
-                    title = post.title or ""
-                    body = post.selftext or ""
-                    brand, ticker = classify_brand(title + " " + body, brands)
-                    if not brand:
+            for s in subs:
+                for post in r.subreddit(s).new(limit=30):
+                    if post.id in seen: 
                         continue
-                    payload = {
-                        "ts": norm_ts(post.created_utc),
-                        "source": "reddit",
-                        "brand": brand,
-                        "ticker": ticker,
-                        "title": title,
-                        "text": body,
-                        "url": f"https://www.reddit.com{post.permalink}",
-                        "meta": {"subreddit": sub, "score": int(post.score)}
-                    }
-                    producer.send(TOPIC, payload)
-            producer.flush()
-            retries = 0
-            time.sleep(30)
+                    text = (post.title or "") + " " + (post.selftext or "")
+                    lower = text.lower()
+                    matched = None
+                    for ticker, kws in DEFAULT_BRANDS.items():
+                        if any(k in lower for k in kws):
+                            matched = ticker; break
+                    if matched:
+                        msg = {
+                            "ts": datetime.utcfromtimestamp(post.created_utc).replace(tzinfo=timezone.utc).isoformat(),
+                            "source":"reddit",
+                            "ticker": matched,
+                            "title": post.title,
+                            "text": post.selftext or "",
+                            "url": f"https://reddit.com{post.permalink}",
+                            "meta": {"subreddit": s, "author": str(post.author)}
+                        }
+                        p.send("social.reddit.raw", msg)
+                        seen.add(post.id)
+                        log.info("sent %s %s", matched, msg["url"])
+            time.sleep(poll)
         except Exception as e:
-            print("reddit_producer error:", e)
-            retries += 1
-            backoff(retries)
+            log.warning("reddit loop error: %s", e)
+            time.sleep(poll)

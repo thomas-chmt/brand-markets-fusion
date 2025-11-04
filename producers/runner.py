@@ -1,39 +1,43 @@
-# /app/producers/runner.py
-import os, time, threading, traceback
-from news_producer import run as run_news
-from alphavantage_producer import run as run_quotes
+import os, threading, signal, logging, time
+from common.logging_setup import setup_logging
 
-# Optional: import Reddit only if enabled
-RUN_REDDIT = os.getenv("RUN_REDDIT", "false").lower() in {"1","true","yes","on"}
-if RUN_REDDIT:
-    from reddit_producer import run as run_reddit
+setup_logging()
+log = logging.getLogger("runner")
 
-def wrap(name, fn):
-    def inner():
-        print(f"[runner] starting {name}", flush=True)
-        try:
-            fn()
-            print(f"[runner] {name} returned (ended)", flush=True)
-        except Exception as e:
-            print(f"[runner] {name} crashed: {e}", flush=True)
-            traceback.print_exc()
-    return inner
+def _spawn(target, name):
+    t = threading.Thread(target=target, name=name, daemon=True)
+    t.start(); return t
 
-def start(target, name):
-    t = threading.Thread(target=wrap(name, target), name=name, daemon=True)
-    t.start()
-    return t
+def main():
+    threads = []
+    if os.getenv("RUN_NEWS","false").lower() == "true":
+        from news_producer import run as news_run
+        threads.append(_spawn(news_run, "news"))
+    if os.getenv("RUN_MARKET","false").lower() == "true":
+        from alphavantage_producer import run as market_run
+        threads.append(_spawn(market_run, "market"))
+    if os.getenv("RUN_REDDIT","false").lower() == "true":
+        from reddit_producer import run as reddit_run
+        threads.append(_spawn(reddit_run, "reddit"))
+
+    log.info("Producers running: %s", [t.name for t in threads] or ["none"])
+
+    # graceful wait
+    stop = False
+    def handle(sig, frm):
+        nonlocal stop
+        log.info("Signal %s received, shutting down...", sig); stop = True
+    signal.signal(signal.SIGTERM, handle)
+    signal.signal(signal.SIGINT, handle)
+
+    while not stop:
+        alive = [t.is_alive() for t in threads]
+        if threads and not all(alive):
+            dead = [threads[i].name for i,a in enumerate(alive) if not a]
+            log.error("Some producers died: %s — container will exit to restart", dead)
+            # exit so Docker restarts us
+            break
+        time.sleep(2)
 
 if __name__ == "__main__":
-    threads = [
-        start(run_news,   "news"),
-        start(run_quotes, "quotes"),
-    ]
-    if RUN_REDDIT:
-        threads.append(start(run_reddit, "reddit"))
-
-    while True:
-        for t in threads:
-            if not t.is_alive():
-                print(f"[runner] WARNING: thread {t.name} is not alive", flush=True)
-        time.sleep(5)
+    main()

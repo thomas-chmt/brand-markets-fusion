@@ -1,48 +1,42 @@
-import os, time, requests
+import os, time, logging, requests
 from datetime import datetime, timezone
-from common import make_producer, backoff
+from common.kafka_client import make_producer
 
-TOPIC = "market.quotes.raw"
+log = logging.getLogger("alphavantage")
 
-def norm_ts(s):
-    try:
-        dt = datetime.strptime(s, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
-        return dt.isoformat()
-    except Exception:
-        return datetime.now(timezone.utc).isoformat()
-
-def fetch_intraday(symbol, key, interval="1min"):
-    url = "https://www.alphavantage.co/query"
-    params = {"function":"TIME_SERIES_INTRADAY","symbol":symbol,"interval":interval,"apikey":key,"outputsize":"compact"}
-    r = requests.get(url, params=params, timeout=20)
-    r.raise_for_status()
-    return r.json()
+def _fetch_quote(sym, key):
+    url = ("https://www.alphavantage.co/query?function=TIME_SERIES_INTRADAY"
+           f"&symbol={sym}&interval=1min&apikey={key}")
+    r = requests.get(url, timeout=20); r.raise_for_status()
+    d = r.json()
+    series = d.get("Time Series (1min)")
+    if not series:
+        note = d.get("Note") or d.get("Information") or str(d)[:200]
+        raise RuntimeError(f"No series for {sym}. Hint: rate-limit? {note}")
+    ts = sorted(series.keys())[-1]
+    px = float(series[ts]["4. close"])
+    return {
+        "ts": ts + "Z",
+        "ticker": sym,
+        "price": px,
+        "source": "alphavantage"
+    }
 
 def run():
     key = os.getenv("ALPHAVANTAGE_KEY")
-    producer = make_producer()
-    tickers = ["AAPL","TSLA","NVDA"]
-    retries = 0
+    if not key:
+        log.warning("ALPHAVANTAGE_KEY missing; market producer disabled.")
+        return
+    tickers = [t.strip() for t in os.getenv("MARKET_TICKERS","AAPL").split(",") if t.strip()]
+    interval = int(os.getenv("MARKET_INTERVAL_SECONDS", "90"))
+    p = make_producer()
+    log.info("Starting market loop: %s every %ss", tickers, interval)
     while True:
-        try:
-            for t in tickers:
-                data = fetch_intraday(t, key, interval="1min")
-                series = data.get("Time Series (1min)", {})
-                for ts, row in list(series.items())[:5]:
-                    payload = {
-                        "ts": norm_ts(ts),
-                        "ticker": t,
-                        "price": float(row["4. close"]),
-                        "open": float(row["1. open"]),
-                        "high": float(row["2. high"]),
-                        "low": float(row["3. low"]),
-                        "volume": float(row["5. volume"])
-                    }
-                    producer.send(TOPIC, payload)
-            producer.flush()
-            retries = 0
-            time.sleep(75)
-        except Exception as e:
-            print("alphavantage_producer error:", e)
-            retries += 1
-            backoff(retries)
+        for sym in tickers:
+            try:
+                msg = _fetch_quote(sym, key)
+                p.send("market.quotes.raw", msg)
+                log.info("sent %s %s %s", sym, msg["ts"], msg["price"])
+            except Exception as e:
+                log.warning("fetch/send error for %s: %s", sym, e)
+            time.sleep(interval)

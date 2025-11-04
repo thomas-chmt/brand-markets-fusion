@@ -18,28 +18,77 @@ services:
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
 
   spark:
-    build:
-      context: ./spark            # ← uses the Dockerfile you just created
-    depends_on: [kafka]
+    image: apache/spark:3.5.1-python3
+    depends_on:
+      - kafka
+      - oracle
+      - oracle-init
     volumes:
       - ./spark:/app/spark
       - ./.env:/app/.env
     working_dir: /app/spark
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+    env_file: .env
+    environment:
+      - HOME=/tmp
+      - SPARK_SUBMIT_OPTS=-Duser.home=/tmp
+    command:
+      - /opt/spark/bin/spark-submit
+      - --packages
+      - org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.1,com.oracle.database.jdbc:ojdbc8:23.4.0.24.05
+      - /app/spark/kafka_to_oracle.py
 
+
+
+  topics-init:
+    image: confluentinc/cp-kafka:7.7.0
+    depends_on:
+      - kafka
+    environment:
+      - KAFKA_CFG_ZOOKEEPER_CONNECT=zookeeper:2181
+      - KAFKA_CFG_ADVERTISED_LISTENERS=PLAINTEXT://kafka:9092
+    entrypoint: [ "bash", "-lc" ]
+    command: >
+      "/opt/bitnami/kafka/bin/kafka-topics.sh --create --if-not-exists --bootstrap-server kafka:9092 --topic news.headlines.raw --partitions 6 --replication-factor 1;
+       /opt/bitnami/kafka/bin/kafka-topics.sh --create --if-not-exists --bootstrap-server kafka:9092 --topic market.quotes.raw --partitions 6 --replication-factor 1;
+       /opt/bitnami/kafka/bin/kafka-topics.sh --create --if-not-exists --bootstrap-server kafka:9092 --topic social.reddit.raw --partitions 6 --replication-factor 1;
+       echo 'topics ready';"
+    restart: "no"
 
   producers:
     build: ./producers
-    depends_on: [kafka]
+    depends_on:
+      - kafka
+      - topics-init
     env_file: .env
-    environment:
-      RUN_REDDIT: "false"
     volumes:
       - ./producers:/app/producers
       - ./spark/brand_map.yaml:/app/spark/brand_map.yaml
       - ./.env:/app/.env
     command: ["python","-u","/app/producers/runner.py"]
+    restart: unless-stopped
+
+  oracle:
+    image: gvenzl/oracle-xe:21-slim
+    container_name: bmf-oracle-internal
+    ports:
+      - "1523:1521"             # host:container (avoid conflicts)
+    environment:
+      - ORACLE_PASSWORD=app_pwd # change if you like
+      - APP_USER=APP            # optional convenience user
+      - APP_USER_PASSWORD=app_pwd
+      - ORACLE_CHARACTERSET=AL32UTF8
+      - ORACLE_ENABLE_XDB=true
+      - ACCEPT_LICENSE=true
+    volumes:
+      - oracle-data:/opt/oracle/oradata  # persist DB files
+    healthcheck:
+      test: ["CMD", "bash", "-lc", "echo 'select 1 from dual;' | sqlplus -s / as sysdba >/dev/null 2>&1"]
+      interval: 20s
+      timeout: 10s
+      retries: 15
+    restart: unless-stopped
+
+
 
   dashboard:
     build: ./dashboard
@@ -54,3 +103,39 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
+  oracle-init:
+    image: gvenzl/oracle-xe:21-slim
+    depends_on:
+      oracle:
+        condition: service_healthy
+    environment:
+      - ORACLE_PASSWORD=app_pwd
+    entrypoint: [ "bash", "-lc" ]
+    command: >
+      "
+      echo \"Creating APP.SIGNALS_RAW if missing...\";
+      sqlplus -s APP/app_pwd@//oracle:1521/XEPDB1 <<'SQL'
+      SET HEADING OFF FEEDBACK OFF
+      DECLARE v_count INTEGER;
+      BEGIN
+        SELECT COUNT(*) INTO v_count FROM user_tables WHERE table_name='SIGNALS_RAW';
+        IF v_count = 0 THEN
+          EXECUTE IMMEDIATE '
+            CREATE TABLE APP.SIGNALS_RAW (
+              INGEST_TS TIMESTAMP,
+              TOPIC     VARCHAR2(200),
+              JSON      CLOB,
+              TS        VARCHAR2(100)
+            )';
+        END IF;
+      END;
+      /
+      EXIT
+      SQL
+      echo \"oracle-init done\";
+      "
+    restart: "no"
+
+
+volumes:
+  oracle-data:
