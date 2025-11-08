@@ -28,31 +28,40 @@ services:
       - ./.env:/app/.env
     working_dir: /app/spark
     env_file: .env
+    restart: unless-stopped
     environment:
-      - HOME=/tmp
-      - SPARK_SUBMIT_OPTS=-Duser.home=/tmp
+      RUN_SPARK_TO_ORACLE: ${RUN_SPARK_TO_ORACLE}
+      ORACLE_HOST: ${ORACLE_HOST}
+      ORACLE_PORT: ${ORACLE_PORT}
+      ORACLE_SERVICE: ${ORACLE_SERVICE}
+      ORACLE_USER: ${ORACLE_USER}
+      ORACLE_PASSWORD: ${ORACLE_PASSWORD}
+      KAFKA_BROKERS: ${KAFKA_BROKERS}
+      KAFKA_TOPICS: ${KAFKA_TOPICS}
+      STARTING_OFFSETS: ${STARTING_OFFSETS}
+      HOME: /tmp
+      SPARK_SUBMIT_OPTS: -Duser.home=/tmp
     command:
       - /opt/spark/bin/spark-submit
       - --packages
       - org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.1,com.oracle.database.jdbc:ojdbc8:23.4.0.24.05
       - /app/spark/kafka_to_oracle.py
 
-
-
   topics-init:
     image: confluentinc/cp-kafka:7.7.0
-    depends_on:
-      - kafka
-    environment:
-      - KAFKA_CFG_ZOOKEEPER_CONNECT=zookeeper:2181
-      - KAFKA_CFG_ADVERTISED_LISTENERS=PLAINTEXT://kafka:9092
-    entrypoint: [ "bash", "-lc" ]
-    command: >
-      "/opt/bitnami/kafka/bin/kafka-topics.sh --create --if-not-exists --bootstrap-server kafka:9092 --topic news.headlines.raw --partitions 6 --replication-factor 1;
-       /opt/bitnami/kafka/bin/kafka-topics.sh --create --if-not-exists --bootstrap-server kafka:9092 --topic market.quotes.raw --partitions 6 --replication-factor 1;
-       /opt/bitnami/kafka/bin/kafka-topics.sh --create --if-not-exists --bootstrap-server kafka:9092 --topic social.reddit.raw --partitions 6 --replication-factor 1;
-       echo 'topics ready';"
+    depends_on: [kafka]
+    entrypoint: ["bash","-lc"]
+    command: |
+      kafka-topics --bootstrap-server kafka:9092 \
+        --create --if-not-exists --topic news.headlines.raw --partitions 6 --replication-factor 1
+      kafka-topics --bootstrap-server kafka:9092 \
+        --create --if-not-exists --topic market.quotes.raw --partitions 6 --replication-factor 1
+      kafka-topics --bootstrap-server kafka:9092 \
+        --create --if-not-exists --topic social.reddit.raw --partitions 6 --replication-factor 1
+      echo "topics ready"
     restart: "no"
+
+
 
   producers:
     build: ./producers
@@ -109,34 +118,15 @@ services:
     depends_on:
       oracle:
         condition: service_healthy
-    environment:
-      - ORACLE_PASSWORD=app_pwd
-    entrypoint: [ "bash", "-lc" ]
-    command: >
-      "
-      echo \"Creating APP.SIGNALS_RAW if missing...\";
-      sqlplus -s APP/app_pwd@//oracle:1521/XEPDB1 <<'SQL'
-      SET HEADING OFF FEEDBACK OFF
-      DECLARE v_count INTEGER;
-      BEGIN
-        SELECT COUNT(*) INTO v_count FROM user_tables WHERE table_name='SIGNALS_RAW';
-        IF v_count = 0 THEN
-          EXECUTE IMMEDIATE '
-            CREATE TABLE APP.SIGNALS_RAW (
-              INGEST_TS TIMESTAMP,
-              TOPIC     VARCHAR2(200),
-              JSON      CLOB,
-              TS        VARCHAR2(100)
-            )';
-        END IF;
-      END;
-      /
-      EXIT
-      SQL
-      echo \"oracle-init done\";
-      "
+    volumes:
+      - ./storage/init_signals_raw.sql:/init/init.sql:ro
+    entrypoint: ["bash", "-lc"]
+    command: |
+      set -e
+      echo "Creating/validating APP.SIGNALS_RAW..."
+      sqlplus -s APP/app_pwd@//oracle:1521/XEPDB1 @/init/init.sql
+      echo "oracle-init done"
     restart: "no"
-
 
 volumes:
   oracle-data:

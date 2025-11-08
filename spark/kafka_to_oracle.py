@@ -32,35 +32,37 @@ raw = (
 )
 
 # The Kafka 'value' is bytes; cast to string then extract ts if present
+# ... existing df build ...
 value_str = F.col("value").cast("string")
-
 df = raw.select(
     F.current_timestamp().alias("ingest_ts"),
     F.col("topic").cast("string").alias("topic"),
     value_str.alias("json"),
-    F.coalesce(
-        F.get_json_object(value_str, "$.ts"),
-        F.get_json_object(value_str, "$.timestamp")
-    ).alias("ts")
+    F.coalesce(F.get_json_object(value_str, "$.ts"),
+               F.get_json_object(value_str, "$.timestamp")).alias("ts")
+)
+
+# NEW: uppercase the column names to match Oracle table
+df_u = df.select(
+    F.col("ingest_ts").alias("INGEST_TS"),
+    F.col("topic").alias("TOPIC"),
+    F.col("json").alias("JSON"),
+    F.col("ts").alias("TS")
 )
 
 def write_to_oracle(batch_df, batch_id):
-    (
-        batch_df.select("ingest_ts", "topic", "json", "ts")
-        .write.format("jdbc").mode("append")
-        .option("url", JDBC_URL)
-        .option("dbtable", DBTABLE)
-        .option("user", ORACLE_USER)
-        .option("password", ORACLE_PASSWORD)
-        .option("driver", "oracle.jdbc.OracleDriver")
-        .save()
-    )
+    (batch_df
+      .write.format("jdbc").mode("append")
+      .option("url", JDBC_URL)
+      .option("dbtable", DBTABLE)
+      .option("user", ORACLE_USER)
+      .option("password", ORACLE_PASSWORD)
+      .option("driver", "oracle.jdbc.OracleDriver")
+      .save())
 
-q = (
-    df.writeStream.outputMode("append")
-    .foreachBatch(write_to_oracle)
-    .option("checkpointLocation", CHECKPOINT_DIR)
-    .start()
-)
-
+q = (df_u.writeStream.outputMode("append")
+      .foreachBatch(write_to_oracle)
+      .option("checkpointLocation", CHECKPOINT_DIR)
+      .start())
 q.awaitTermination()
+
