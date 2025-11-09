@@ -25,7 +25,6 @@ def make_spark():
             .appName("bmf-fusion")
             .getOrCreate())
 
-# IMPORTANT: use a concrete returnType (not a string) so SparkSession isn't needed at import time
 @F.udf(T.DoubleType())
 def vader_score(text):
     if not text:
@@ -52,7 +51,7 @@ def write_signals_to_oracle(df, epoch_id):
                 r['window_start'],
                 r['window_end'],
                 float(r['sentiment_avg']) if r['sentiment_avg'] is not None else 0.0,
-                float(r['sentiment_avg']) if r['sentiment_avg'] is not None else 0.0,  # placeholder delta
+                float(r['sentiment_avg']) if r['sentiment_avg'] is not None else 0.0, 
                 float(r['price_return_5m']) if r['price_return_5m'] is not None else 0.0,
                 float(r['divergence_score']) if r['divergence_score'] is not None else 0.0,
                 1 if r['anomaly'] else 0,
@@ -129,7 +128,6 @@ def main():
                       win_text.window.end.alias("window_end"),
                       "sentiment_avg", "mention_count", "price_return_5m"))
 
-    # streaming-safe simple features (no non-time window functions)
     signals = (joined
                .withColumn("divergence_score", F.col("sentiment_avg") - F.col("price_return_5m"))
                .withColumn("anomaly", (F.col("mention_count") > F.lit(0)).cast("boolean"))
@@ -138,7 +136,7 @@ def main():
                )
 
     (signals.writeStream
-        .outputMode("append")  # must be append for stream-stream join
+        .outputMode("append")
         .foreachBatch(write_signals_to_oracle)
         .option("checkpointLocation", "/tmp/bmf_checkpoint_signals")
         .start()

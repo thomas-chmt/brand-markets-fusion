@@ -1,12 +1,9 @@
 SET SERVEROUTPUT ON FEEDBACK OFF VERIFY OFF
--- (Re)create APP.SIGNALS_RAW with proper types and uppercase column names.
--- If the table exists with the wrong shape (e.g., JSON as VARCHAR2(255)), drop and recreate.
 
 DECLARE v_exists NUMBER := 0;
 BEGIN
   SELECT COUNT(*) INTO v_exists FROM user_tables WHERE table_name='SIGNALS_RAW';
   IF v_exists = 1 THEN
-    -- Check columns/data types quickly; if not matching, drop.
     DECLARE v_ok NUMBER := 0; v_cnt NUMBER;
     BEGIN
       SELECT COUNT(*) INTO v_cnt FROM user_tab_columns

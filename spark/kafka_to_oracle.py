@@ -31,8 +31,6 @@ raw = (
     .load()
 )
 
-# The Kafka 'value' is bytes; cast to string then extract ts if present
-# ... existing df build ...
 value_str = F.col("value").cast("string")
 df = raw.select(
     F.current_timestamp().alias("ingest_ts"),
@@ -42,7 +40,7 @@ df = raw.select(
                F.get_json_object(value_str, "$.timestamp")).alias("ts")
 )
 
-# NEW: uppercase the column names to match Oracle table
+# uppercase column names to match Oracle 
 df_u = df.select(
     F.col("ingest_ts").alias("INGEST_TS"),
     F.col("topic").alias("TOPIC"),

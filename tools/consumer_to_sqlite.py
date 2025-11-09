@@ -1,11 +1,6 @@
-#!/usr/bin/env python3
 import argparse, json, os, sqlite3, time
 from kafka import KafkaConsumer
-
-# Topics à lire
 TOPICS = ["news.headlines.raw", "market.quotes.raw"]
-
-# Schéma minimal pour unifier news/quotes
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS signals (
   ts TEXT,
@@ -20,7 +15,7 @@ CREATE TABLE IF NOT EXISTS signals (
 """
 
 def normalize(msg):
-    # msg: dict venant des producers (news/alphavantage)
+    
     ts     = msg.get("timestamp") or msg.get("ts") or msg.get("time") or ""
     source = msg.get("source") or ("AlphaVantage" if "price" in msg or "symbol" in msg else "NewsAPI")
     brand  = msg.get("brand") or msg.get("company") or ""
