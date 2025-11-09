@@ -80,16 +80,16 @@ services:
     image: gvenzl/oracle-xe:21-slim
     container_name: bmf-oracle-internal
     ports:
-      - "1523:1521"             # host:container (avoid conflicts)
+      - "1523:1521"  
     environment:
-      - ORACLE_PASSWORD=app_pwd # change if you like
-      - APP_USER=APP            # optional convenience user
+      - ORACLE_PASSWORD=app_pwd 
+      - APP_USER=APP          
       - APP_USER_PASSWORD=app_pwd
       - ORACLE_CHARACTERSET=AL32UTF8
       - ORACLE_ENABLE_XDB=true
       - ACCEPT_LICENSE=true
     volumes:
-      - oracle-data:/opt/oracle/oradata  # persist DB files
+      - oracle-data:/opt/oracle/oradata  
     healthcheck:
       test: ["CMD", "bash", "-lc", "echo 'select 1 from dual;' | sqlplus -s / as sysdba >/dev/null 2>&1"]
       interval: 20s

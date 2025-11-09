@@ -28,7 +28,6 @@ if __name__ == "__main__":
         start(run_quotes, "quotes"),
     ]
     while True:
-        # liveness heartbeat
         for t in threads:
             if not t.is_alive():
                 print(f"[runner] WARNING: thread {t.name} is not alive", flush=True)

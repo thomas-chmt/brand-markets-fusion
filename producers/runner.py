@@ -21,8 +21,6 @@ def main():
         threads.append(_spawn(reddit_run, "reddit"))
 
     log.info("Producers running: %s", [t.name for t in threads] or ["none"])
-
-    # graceful wait
     stop = False
     def handle(sig, frm):
         nonlocal stop

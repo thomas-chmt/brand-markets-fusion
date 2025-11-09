@@ -6,3 +6,4 @@ python-dotenv==1.0.1
 kafka-python==2.0.2
 vaderSentiment==3.3.2
 PyYAML==6.0.2
+altair==5.2.0

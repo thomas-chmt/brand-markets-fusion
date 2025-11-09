@@ -1,8 +1,4 @@
-﻿# dashboard/app.py
-# Requirements (dashboard/requirements.txt):
-# streamlit, pandas, altair, oracledb, vaderSentiment
-
-import os, json, re
+﻿import os, json, re
 import pandas as pd
 import streamlit as st
 import altair as alt
@@ -10,10 +6,10 @@ from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-# ---------------------- config ----------------------
+# set to local time 
 LOCAL_TZ = ZoneInfo(os.getenv("LOCAL_TZ", "Europe/Paris"))
 
-# ------------- ENV (container-internal DB hostnames) -------------
+# retrive env constant
 ORACLE = dict(
     host=os.getenv("ORACLE_HOST", "oracle"),
     port=int(os.getenv("ORACLE_PORT", "1521")),
@@ -26,15 +22,16 @@ LOOKBACK_MAP = {
     "30 min": 0.5, "1 hour": 1, "3 hours": 3, "6 hours": 6,
     "12 hours": 12, "24 hours": 24
 }
-WINDOW_MIN = 5  # sentiment window
+WINDOW_MIN = 5  # we calculate the sentiment on the average reddit and news in the last 5 min
 
 st.set_page_config(page_title="Brand-Markets Fusion", layout="wide")
 st.title("Brand-Markets Fusion — Price & Sentiment")
 
 analyzer = SentimentIntensityAnalyzer()
 
-# ---------------------- helpers ----------------------
+
 def _y_domain(series: pd.Series, pad_frac: float = 0.05, clamp_low: float | None = None) -> list[float] | None:
+    # ensure good sizing of dat on the y axes (otherwise small variation might apear as inexsitant visually)
     if series is None or series.empty:
         return None
     lo = float(series.min()); hi = float(series.max())
@@ -62,8 +59,7 @@ def _parse_ts_to_utc(series: pd.Series) -> pd.Series:
     s = s.str.replace("Z", "+00:00", regex=False)
     return pd.to_datetime(s, utc=True, errors="coerce")
 
-# ---------------------- Oracle helpers ----------------------
-# SQL snippet to parse event ts robustly INSIDE Oracle
+# oracle 
 TS_PARSE_SQL = """
 TO_TIMESTAMP_TZ(
   REGEXP_REPLACE(
@@ -76,13 +72,13 @@ TO_TIMESTAMP_TZ(
 
 def _conn():
     import oracledb
-    oracledb.defaults.fetch_lobs = True  # Return LOBs as plain strings/bytes when possible
+    oracledb.defaults.fetch_lobs = True  
     dsn = oracledb.makedsn(ORACLE["host"], ORACLE["port"], service_name=ORACLE["service"])
     return oracledb.connect(user=ORACLE["user"], password=ORACLE["pwd"], dsn=dsn)
 
 @st.cache_data(ttl=30, show_spinner=False)
 def available_tickers(hours: float) -> list[str]:
-    """Autodiscover tickers that actually have price rows in the given window (hours) by ingest time."""
+    # Autodiscover tickers with price rows in the given window
     try:
         con = _conn(); cur = con.cursor()
         cur.execute(
@@ -104,7 +100,6 @@ def available_tickers(hours: float) -> list[str]:
 
 @st.cache_data(ttl=30, show_spinner=False)
 def available_tickers_day(start_utc: pd.Timestamp, end_utc: pd.Timestamp) -> list[str]:
-    """Tickers that have price rows between start_utc and end_utc (UTC timestamps) by EVENT time."""
     try:
         con = _conn(); cur = con.cursor()
         cur.execute(
@@ -126,7 +121,7 @@ def available_tickers_day(start_utc: pd.Timestamp, end_utc: pd.Timestamp) -> lis
 
 @st.cache_data(ttl=30, show_spinner=False)
 def load_prices(ticker: str, hours: float) -> pd.DataFrame:
-    """Window mode: price points (ingest-time filtered)."""
+    # load price point depending on window settings(day or lookback)
     try:
         con = _conn(); cur = con.cursor()
         cur.execute(
@@ -155,7 +150,7 @@ def load_prices(ticker: str, hours: float) -> pd.DataFrame:
 
 @st.cache_data(ttl=30, show_spinner=False)
 def load_prices_range(ticker: str, start_utc: pd.Timestamp, end_utc: pd.Timestamp) -> pd.DataFrame:
-    """Day mode: prices for ticker between [start_utc, end_utc) by EVENT time."""
+    # for day mode load price in the righ span
     try:
         con = _conn(); cur = con.cursor()
         cur.execute(
@@ -184,7 +179,7 @@ def load_prices_range(ticker: str, start_utc: pd.Timestamp, end_utc: pd.Timestam
 
 @st.cache_data(ttl=30, show_spinner=False)
 def load_text_signals(hours: float) -> pd.DataFrame:
-    """Window mode: News + Reddit rows (ingest-time filtered)."""
+    # load the sentiment signal based of news and reddit
     try:
         rows = []
         with _conn() as con:
@@ -211,7 +206,7 @@ def load_text_signals(hours: float) -> pd.DataFrame:
 
 @st.cache_data(ttl=30, show_spinner=False)
 def load_text_signals_range(start_utc: pd.Timestamp, end_utc: pd.Timestamp) -> pd.DataFrame:
-    """Day mode: News + Reddit rows by EVENT time."""
+    # load the sentiment signal based of news and reddit in the right span
     try:
         rows = []
         with _conn() as con:
@@ -230,12 +225,10 @@ def load_text_signals_range(start_utc: pd.Timestamp, end_utc: pd.Timestamp) -> p
             for event_ts, topic, ts_s, j in cur:
                 if hasattr(j, "read"):
                     j = j.read()
-                # we still pass through original JSON ts string for parsing consistency
                 rows.append((event_ts, topic, ts_s, j))
-        # remap columns to match _parse_text_rows expectations (ingest_ts not used here)
         rows2 = []
         for event_ts, topic, ts_s, j in rows:
-            rows2.append((event_ts, topic, ts_s, j))  # use event_ts in ingest_ts slot just to carry through
+            rows2.append((event_ts, topic, ts_s, j))
         return _parse_text_rows(rows2)
     except Exception as e:
         st.error(f"Oracle text (day) read failed: {e}")
@@ -243,9 +236,7 @@ def load_text_signals_range(start_utc: pd.Timestamp, end_utc: pd.Timestamp) -> p
 
 def _parse_text_rows(rows: list[tuple]) -> pd.DataFrame:
     if not rows:
-        return pd.DataFrame(columns=[
-            "ts","ticker","topic","sentiment","title","description","text","url","meta_source","meta_subreddit"
-        ])
+        return pd.DataFrame(columns=["ts","ticker","topic","sentiment","title","description","text","url","meta_source","meta_subreddit"])
     df = pd.DataFrame(rows, columns=["ingest_ts","topic","ts","json"])
 
     def parse(s):
@@ -257,19 +248,15 @@ def _parse_text_rows(rows: list[tuple]) -> pd.DataFrame:
     df["description"] = j.map(lambda o: o.get("description"))
     df["text"] = j.map(lambda o: o.get("text"))
     df["url"] = j.map(lambda o: o.get("url"))
-    # news items (if produced) may carry meta.source; reddit carries meta.subreddit
     df["meta_source"] = j.map(lambda o: (o.get("meta") or {}).get("source"))
     df["meta_subreddit"] = j.map(lambda o: (o.get("meta") or {}).get("subreddit"))
     tk0 = j.map(lambda o: o.get("ticker"))
-
-    # normalize event ts to UTC
     df["ts"] = _parse_ts_to_utc(df["ts"])
 
-    # sentiment
+    # sentiment 
     full = (df["title"].fillna("") + " " + df["description"].fillna("") + " " + df["text"].fillna("")).str.strip()
     df["sentiment"] = full.map(lambda t: float(analyzer.polarity_scores(t)["compound"]) if t else 0.0)
 
-    # ticker inference
     CASHTAG = re.compile(r'(?<![A-Za-z0-9_])\$(AAPL|TSLA|NVDA)\b', re.IGNORECASE)
     BARE    = re.compile(r'\b(AAPL|TSLA|NVDA)\b', re.IGNORECASE)
     def infer_tk(text: str) -> str | None:
@@ -290,7 +277,7 @@ def _parse_text_rows(rows: list[tuple]) -> pd.DataFrame:
     df["ticker"] = [t if t else infer_tk(txt) for t, txt in zip(tk0, full)]
     return df.dropna(subset=["ts"])
 
-# ---------------------- UI controls ----------------------
+# UI
 left, right = st.sidebar.columns([1, 1])
 
 mode = st.sidebar.radio("Time mode", ["Window", "Day"], index=0, horizontal=True)
@@ -299,7 +286,6 @@ if mode == "Day":
     today_local = pd.Timestamp.now(tz=LOCAL_TZ).date()
     day = st.sidebar.date_input("Day (local)", value=today_local)
     start_utc, end_utc = _day_bounds_local_to_utc(day)
-    # discover tickers that actually have prices on that day (by event time)
     tickers_now = available_tickers_day(start_utc, end_utc)
     ticker = right.selectbox("Company (ticker)", tickers_now, index=0)
     st.markdown(f"### {ticker} — {pd.to_datetime(day).strftime('%Y-%m-%d')} ({LOCAL_TZ.key})  ↻")
@@ -310,7 +296,7 @@ else:
     ticker = right.selectbox("Company (ticker)", tickers_now, index=0)
     st.markdown(f"### {ticker} — last {str(lookback_label).lower()}  ↻")
 
-# ---------------------- Load data ----------------------
+# Load data 
 if mode == "Day":
     prices = load_prices_range(ticker, start_utc, end_utc)
     texts_all = load_text_signals_range(start_utc, end_utc)
@@ -320,7 +306,7 @@ else:
 
 texts = texts_all[texts_all["ticker"] == ticker].copy()
 
-# ---- Build sentiment series on 5-minute windows
+# build sentiment per 5 min
 if not texts.empty:
     s_df = texts.set_index("ts").sort_index()
     sent_win = s_df["sentiment"].resample(f"{WINDOW_MIN}T").mean().reset_index()
@@ -328,7 +314,7 @@ if not texts.empty:
 else:
     sent_win = pd.DataFrame(columns=["ts", "sentiment_avg"])
 
-# ---- Align price to 5-minute grid for overlay
+
 def to_5min(df: pd.DataFrame) -> pd.DataFrame:
     if df is None or df.empty:
         return pd.DataFrame(columns=["ts", "price"])
@@ -339,7 +325,7 @@ price_5 = to_5min(prices)
 combo = pd.merge(price_5, sent_win, on="ts", how="outer").sort_values("ts")
 
 
-# ---------------------- Summary metrics ----------------------
+# metrics
 price_points = len(prices)
 news_mentions = int((texts["topic"] == "news.headlines.raw").sum()) if not texts.empty else 0
 reddit_mentions = int((texts["topic"] == "social.reddit.raw").sum()) if not texts.empty else 0
@@ -349,7 +335,7 @@ m1.metric("Price ticks", price_points)
 m2.metric("News items", news_mentions)
 m3.metric("Reddit posts", reddit_mentions)
 
-# ---------------------- Charts ----------------------
+# charts
 c1, c2 = st.columns(2)
 
 with c1:
@@ -410,7 +396,7 @@ else:
     chart = alt.layer(price_line, sent_line).resolve_scale(y='independent')
     st.altair_chart(chart, use_container_width=True)
 
-# ---------------------- All-ticker activity ----------------------
+# ticker activity( helpful to understand if evrything is going right)
 if mode != "Day":
     @st.cache_data(ttl=30, show_spinner=False)
     def all_activity(hours: float, texts_df: pd.DataFrame) -> pd.DataFrame:
@@ -456,13 +442,13 @@ else:
             use_container_width=True
         )
 
-# tiny debug footer
+#debug footer
 if mode == "Day":
     st.caption(f"Loaded — mode: Day · {ticker} · {start_utc.strftime('%Y-%m-%d %H:%M')}Z → {end_utc.strftime('%Y-%m-%d %H:%M')}Z · prices: {len(prices)} · text rows (selected): {len(texts)} · 5-min bins: {len(sent_win)}")
 else:
     st.caption(f"Loaded — mode: Window · {ticker} · lookback: {lookback_label} · prices: {len(prices)} · text rows (selected): {len(texts)} · 5-min bins: {len(sent_win)}")
 
-# ---------------------- Latest snapshots (last Reddit, News, Market) ----------------------
+#last Reddit, News, Market helpfull to confirm evrythign is working 
 st.markdown("### Latest snapshots")
 
 def _fmt_when(ts_utc: pd.Timestamp) -> str:
@@ -479,7 +465,7 @@ def _fmt_when(ts_utc: pd.Timestamp) -> str:
         rel = f"{hrs} h ago"
     return f"{ts_local.strftime('%Y-%m-%d %H:%M:%S %Z')}  ·  {rel}"
 
-# pick latest rows for the selected ticker
+# pick latest rows of ticker(most recent one)
 last_news = None
 last_reddit = None
 if not texts.empty:

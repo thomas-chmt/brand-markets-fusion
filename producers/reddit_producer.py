@@ -5,7 +5,7 @@ from common.kafka_client import make_producer
 
 log = logging.getLogger("reddit")
 
-# ----------------------- brand keywords -----------------------
+# keywords
 DEFAULT_BRANDS = {
     "AAPL": ["apple", "iphone", "mac", "macbook", "ipad", "watchos", "ios", "vision pro", "aapl"],
     "TSLA": ["tesla", "elon", "autopilot", "fsd", "model 3", "model y", "cybertruck", "tsla"],
@@ -13,23 +13,23 @@ DEFAULT_BRANDS = {
 }
 
 # Regexes from the ticker set
-_TICKERS = list(DEFAULT_BRANDS.keys())                     # ["AAPL","TSLA","NVDA"]
+_TICKERS = list(DEFAULT_BRANDS.keys())                
 _T_ALT = "|".join(map(re.escape, _TICKERS))
 CASHTAG_RE = re.compile(rf'(?<![A-Za-z0-9_])\$(?P<tk>{_T_ALT})\b', re.IGNORECASE)
 BARE_RE    = re.compile(rf'\b(?P<tk>{_T_ALT})\b', re.IGNORECASE)
 
-# Subreddit -> ticker mapping (strong signal)
+
 SUB_TO_TICKER = {
     "apple": "AAPL",
     "teslamotors": "TSLA",
     "nvidia": "NVDA",
 }
 
-# Domain hints (medium signal)
+# Domain hints
 DOMAIN_HINTS = {
     "macrumors.com": "AAPL",
     "9to5mac.com": "AAPL",
-    "theverge.com": "AAPL",  # mixed, but often relevant to Apple posts in r/apple
+    "theverge.com": "AAPL",
     "teslarati.com": "TSLA",
     "electrek.co": "TSLA",
     "nvidia.com": "NVDA",
@@ -39,13 +39,11 @@ DOMAIN_HINTS = {
 
 SEND_UNMATCHED = os.getenv("REDDIT_SEND_UNMATCHED", "false").lower() == "true"
 
-
-# ----------------------- inference helpers -----------------------
 def _infer_from_text(title: str, body: str | None) -> str | None:
     text = f"{title or ''} {body or ''}"
     low = text.lower()
 
-    # brand keywords first (broadest coverage)
+    # brand keywords
     for tk, kws in DEFAULT_BRANDS.items():
         if any(k in low for k in kws):
             return tk
@@ -64,13 +62,11 @@ def _infer_from_text(title: str, body: str | None) -> str | None:
 
 
 def _infer_ticker(subreddit: str | None, title: str, body: str | None, url: str | None) -> str | None:
-    # 1) subreddit mapping
+    #subreddit mapping
     if subreddit:
         tk = SUB_TO_TICKER.get(str(subreddit).lower())
         if tk:
             return tk
-
-    # 2) domain hints from outbound url
     if url:
         try:
             host = urlparse(url).netloc.lower()
@@ -80,7 +76,7 @@ def _infer_ticker(subreddit: str | None, title: str, body: str | None, url: str 
         except Exception:
             pass
 
-    # 3) final fallback: text-based inference
+    # fallback
     return _infer_from_text(title, body)
 
 
@@ -89,8 +85,6 @@ def _iso_utc(ts: float | None) -> str | None:
         return None
     return datetime.fromtimestamp(float(ts), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-
-# ----------------------- main loop -----------------------
 def run():
     cid  = os.getenv("REDDIT_CLIENT_ID")
     csec = os.getenv("REDDIT_CLIENT_SECRET")
@@ -99,7 +93,7 @@ def run():
         log.warning("Reddit creds missing; reddit producer disabled.")
         return
 
-    # Include topical subs by default
+    # topical subs by default
     subs = [s.strip() for s in os.getenv(
         "REDDIT_SUBS",
         "stocks,investing,wallstreetbets,StockMarket,apple,teslamotors,nvidia,technology"
@@ -146,7 +140,7 @@ def run():
                 msg = {
                     "ts": _iso_utc(ts),
                     "source": "reddit",
-                    "ticker": tk,  # may be None if SEND_UNMATCHED=true
+                    "ticker": tk,
                     "title": title,
                     "text": body,
                     "url": f"https://reddit.com{getattr(post, 'permalink', '')}",
